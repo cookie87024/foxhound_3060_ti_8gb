@@ -30,6 +30,7 @@ mod minidump;
 pub mod prepare;
 pub(crate) mod publish;
 pub mod resolve;
+pub mod stream_limits;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod profile;
 #[cfg(all(windows, feature = "diagnostics"))]
