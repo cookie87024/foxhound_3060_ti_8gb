@@ -125,8 +125,10 @@ impl Convolver {
         })
     }
 
-    /// One block: 1024 input samples in, 1024 output samples out, times `gain`.
-    pub(super) fn process(&mut self, input: &[f32], output: &mut [f32], gain: f32) {
+    /// One block: 1024 input samples in, 1024 output samples out, scaled
+    /// from `begin` at the first frame towards `end` (a straight ramp; the
+    /// next block starts where this one was heading, at its own `begin`).
+    pub(super) fn process(&mut self, input: &[f32], output: &mut [f32], begin: f32, end: f32) {
         let silent = input.iter().all(|&v| v == 0.0 || !v.is_finite());
         self.quiet = if silent { self.quiet.saturating_add(1) } else { 0 };
         self.head = (self.head + 1) % self.parts;
@@ -168,9 +170,9 @@ impl Convolver {
         }
         yi[0] = 0.0;
         fft().run(&mut yr, &mut yi, true);
-        let scale = gain / N as f32;
-        for (o, &v) in output.iter_mut().zip(&yr[B..]) {
-            *o = v * scale;
+        let step = (end - begin) / B as f32;
+        for (i, (o, &v)) in output.iter_mut().zip(&yr[B..]).enumerate() {
+            *o = v * (begin + step * i as f32) / N as f32;
         }
     }
 }
@@ -212,7 +214,7 @@ mod tests {
         let input: Vec<f32> = (0..B * 5).map(|i| ((i * 13 % 29) as f32 - 14.0) / 20.0).collect();
         let mut got = vec![0f32; B * 5];
         for (i, o) in input.chunks(B).zip(got.chunks_mut(B)) {
-            c.process(i, o, 1.0);
+            c.process(i, o, 1.0, 1.0);
         }
         for n in 0..B * 5 {
             let want: f32 = (0..=n).filter(|&m| n - m < ir.len()).map(|m| input[m] * ir[n - m]).sum();
@@ -220,12 +222,31 @@ mod tests {
         }
     }
 
+    /// A block's level goes from `begin` to `end` across it: the same
+    /// convolution, scaled frame by frame, and a flat ramp is a plain gain.
+    #[test]
+    fn a_ramp_scales_each_frame() {
+        let ir = [0.8, -0.3, 0.1];
+        let input: Vec<f32> = (0..B).map(|i| ((i * 7 % 23) as f32 - 11.0) / 12.0).collect();
+        let (mut flat, mut ramped, mut halved) = (vec![0f32; B], vec![0f32; B], vec![0f32; B]);
+        Convolver::new(&layout(&ir)).unwrap().process(&input, &mut flat, 1.0, 1.0);
+        Convolver::new(&layout(&ir)).unwrap().process(&input, &mut ramped, 1.0, 0.0);
+        Convolver::new(&layout(&ir)).unwrap().process(&input, &mut halved, 0.5, 0.5);
+        for i in 0..B {
+            let level = 1.0 - i as f32 / B as f32;
+            assert!((ramped[i] - flat[i] * level).abs() < 1e-5, "frame {i}: {} vs {}", ramped[i], flat[i] * level);
+            assert!((halved[i] - flat[i] * 0.5).abs() < 1e-5, "frame {i}");
+        }
+        assert!(flat[0].abs() > 0.1, "the first frame carries sound");
+        assert_eq!(ramped[0], flat[0], "a ramp starts at its begin");
+    }
+
     #[test]
     fn a_silent_ring_gives_silence() {
         let mut c = Convolver::new(&layout(&[1.0, 0.5])).unwrap();
         let mut out = vec![1f32; B];
         for _ in 0..4 {
-            c.process(&[0.0; B], &mut out, 1.0);
+            c.process(&[0.0; B], &mut out, 1.0, 1.0);
         }
         assert!(out.iter().all(|&v| v == 0.0));
     }

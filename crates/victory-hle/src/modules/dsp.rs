@@ -3,7 +3,7 @@
 //! transforms, on a coprocessor.
 //!
 //! A title connects once with a memory block for the DSP, activates
-//! streams, and submits one command per block (gains, an input and an
+//! streams, and submits one command per block (a level ramp, an input and an
 //! output buffer). Activation hands back a status block whose second word is
 //! the ticket of the last completed command and whose fourth is its result;
 //! the title checks it one block later and treats a late command as an
@@ -44,6 +44,31 @@ fn gain() -> f32 {
     *GAIN_SET.get_or_init(|| {
         std::env::var("VICTORY_DSP_GAIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(GAIN)
     })
+}
+
+/// Whether a command's two levels are a ramp across its block
+/// (`VICTORY_DSP_RAMP=0`: the first level for the whole block, as before).
+/// ReVIctory (`854ce50`) reads them so, from the API: the level at the first
+/// frame and the level the block heads to, for every channel. With the first
+/// alone, a level the title moves changed in steps once a block (21 ms at
+/// 48 kHz): a buzz near 47 Hz under fades.
+fn ramp_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_DSP_RAMP").is_none_or(|v| v != "0"))
+}
+
+/// The levels a command's block goes from and to ([`ramp_on`]). The first
+/// block whose two levels differ is said in the log once, with both, so a
+/// run shows whether the title ramps at all and what it passes.
+fn level_ramp(gains: [f32; 2]) -> (f32, f32) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let [begin, end] = gains;
+    if begin != end {
+        SAID.call_once(|| {
+            tracing::info!(begin, end, on = ramp_on(), "audio DSP: a block's level ramps (VICTORY_DSP_RAMP)");
+        });
+    }
+    if ramp_on() && begin.is_finite() && end.is_finite() { (begin, end) } else { (begin, begin) }
 }
 
 const E_POINTER: HRESULT = 0x8000_4003_u32 as i32;
@@ -247,7 +272,8 @@ pub extern "system" fn XDspSubmitCommand(
         let (input, output) = unsafe {
             (std::slice::from_raw_parts(command.input, samples), std::slice::from_raw_parts_mut(command.output, samples))
         };
-        convolver.process(input, output, command.gains[0] * gain());
+        let (begin, end) = level_ramp(command.gains);
+        convolver.process(input, output, begin * gain(), end * gain());
     } else if !command.output.is_null() {
         // SAFETY: the title's output buffer holds one block of the stream.
         unsafe { std::ptr::write_bytes(command.output, 0, samples) };
@@ -284,6 +310,18 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both levels of a command are used (the switch unset), and a level
+    /// that is not a number leaves the block at its first one.
+    #[test]
+    fn a_commands_levels_are_a_ramp() {
+        if std::env::var_os("VICTORY_DSP_RAMP").is_some() {
+            return;
+        }
+        assert_eq!(level_ramp([1.0, 0.25]), (1.0, 0.25));
+        assert_eq!(level_ramp([0.5, 0.5]), (0.5, 0.5));
+        assert_eq!(level_ramp([0.75, f32::NAN]), (0.75, 0.75));
+    }
 
     #[test]
     fn convolution_stream_as_the_title_drives_it() {
