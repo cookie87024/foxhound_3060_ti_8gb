@@ -219,7 +219,8 @@ pub fn replacement(kind: Kind, rate: u32) -> Vec<u8> {
 }
 
 /// (Ported from VIctory-NVIDIA cf47892f.) The simulation's longest step
-/// (`VICTORY_MAX_STEP_MS`, 250 by default): +0x2226040 takes each timer's
+/// (`VICTORY_MAX_STEP_MS`, 99 by default: three of the title's 33 ms
+/// frames at 30 fps): +0x2226040 takes each timer's
 /// step as at most a constant of 1/15 s, read into a register at +0x2226045
 /// (an 8-byte scalar float load of the shared .rdata constant at
 /// +0x6159ec0, which other code reads too). Below 15 frames a second the
@@ -233,10 +234,10 @@ pub const STEP_LOAD_BYTES: [u8; 8] = [0xc5, 0xfa, 0x10, 0x1d, 0x73, 0x3e, 0xf3, 
 pub const STEP_CONSTANT: usize = 0x2226128;
 
 /// The longest step asked for, in seconds: `VICTORY_MAX_STEP_MS` (from 1/15 s
-/// to 1 s), 250 ms without it; `None` for `off` (the title's 1/15 s) or a
+/// to 1 s), 99 ms without it; `None` for `off` (the title's 1/15 s) or a
 /// malformed value (said why).
 pub fn asked_max_step() -> Option<f32> {
-    let spec = std::env::var("VICTORY_MAX_STEP_MS").unwrap_or_else(|_| "250".into());
+    let spec = std::env::var("VICTORY_MAX_STEP_MS").unwrap_or_else(|_| "99".into());
     let step = parse_max_step(&spec);
     if step.is_none() && spec.trim() != "off" {
         eprintln!("VIctory: VICTORY_MAX_STEP_MS={spec}: expected milliseconds from 67 to 1000, or off");
@@ -376,6 +377,7 @@ mod tests {
     #[test]
     fn the_longest_step() {
         assert_eq!(parse_max_step("250"), Some(0.25));
+        assert_eq!(parse_max_step("99"), Some(0.099), "the default");
         assert_eq!(parse_max_step("1000"), Some(1.0));
         assert_eq!(parse_max_step("50"), None, "below the title's own");
         assert_eq!(parse_max_step("off"), None);

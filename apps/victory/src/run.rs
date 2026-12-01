@@ -353,7 +353,7 @@ pub fn run(
         }
     }
     // (Ported from VIctory-NVIDIA cf47892f.) Game speed at low frame rates
-    // (VICTORY_MAX_STEP_MS, 250 by default, `off`: the title's 1/15 s): the
+    // (VICTORY_MAX_STEP_MS, 99 by default, `off`: the title's 1/15 s): the
     // simulation's longest step.
     #[cfg(windows)]
     if execute && let Some(seconds) = victory_loader::frame_rate::asked_max_step() {
