@@ -691,6 +691,7 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("victory XMA decoder".into())
                 .spawn(|| {
+                    raise_decoder_priority();
                     loop {
                         xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
@@ -700,6 +701,43 @@ fn wake_decoder() {
                 .map_or_else(|_| std::thread::current(), |h| h.thread().clone())
         })
         .unpark();
+}
+
+/// The decoding thread's priority (`VICTORY_XMA_PRIORITY`): unset, highest
+/// (2); a number from -2 to 2, or 15 (time critical), that one; `0` leaves
+/// it at normal, as before. The title's mixer reads the output rings on its
+/// own schedule, and at normal priority this thread competes with every
+/// worker of the title's and with the layer's threads above normal (the
+/// submitting thread, the watch, the queue): on a busy CPU a late pass
+/// leaves a ring short and the mixer plays a gap. The thread decodes a few
+/// milliseconds of sound per pass and sleeps between passes.
+fn decoder_priority(asked: Option<&str>) -> i32 {
+    const HIGHEST: i32 = 2;
+    const TIME_CRITICAL: i32 = 15;
+    match asked.map(str::trim).and_then(|v| v.parse::<i32>().ok()) {
+        Some(p @ (-2..=2 | TIME_CRITICAL)) => p,
+        _ => HIGHEST,
+    }
+}
+
+/// Sets the calling thread (the decoding thread) to [`decoder_priority`],
+/// and says so once.
+fn raise_decoder_priority() {
+    let asked = std::env::var("VICTORY_XMA_PRIORITY").ok();
+    let priority = decoder_priority(asked.as_deref());
+    if priority == 0 {
+        tracing::info!("XMA decoding thread at normal priority (VICTORY_XMA_PRIORITY=0)");
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+        // SAFETY: this thread's own pseudo-handle and a valid priority.
+        let set = unsafe { SetThreadPriority(GetCurrentThread(), priority) } != 0;
+        tracing::info!(priority, set, "XMA decoding thread priority (VICTORY_XMA_PRIORITY)");
+    }
+    #[cfg(not(windows))]
+    let _ = priority;
 }
 
 /// Runs an XMA command; false for one this does not know.
@@ -1376,6 +1414,17 @@ mod tests {
         let dropped = message.dropped;
         assert_eq!(dropped, 2);
         (m.release)(acp);
+    }
+
+    #[test]
+    fn the_decoders_priority_switch() {
+        assert_eq!(decoder_priority(None), 2, "highest unless asked");
+        assert_eq!(decoder_priority(Some("0")), 0, "normal, as before");
+        assert_eq!(decoder_priority(Some(" 1 ")), 1);
+        assert_eq!(decoder_priority(Some("-2")), -2);
+        assert_eq!(decoder_priority(Some("15")), 15, "time critical");
+        assert_eq!(decoder_priority(Some("3")), 2, "not a priority: the default");
+        assert_eq!(decoder_priority(Some("high")), 2);
     }
 
     #[test]
