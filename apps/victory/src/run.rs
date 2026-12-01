@@ -358,6 +358,10 @@ pub fn run(
     }
     victory_loader::report_crashes();
     victory_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    // Our own dumps beside it: on an unhandled exception, and when the
+    // frames stop (VICTORY_DUMP, VICTORY_HANG_DUMP).
+    victory_loader::write_dumps_to(temp.with_file_name("dumps"));
+    victory_loader::watch_for_hangs(victory_hle::frames_begun);
     victory_hle::runtime::use_console_timers();
     #[cfg(windows)]
     settings_dump(image.base(), image.info().size_of_image as usize);
